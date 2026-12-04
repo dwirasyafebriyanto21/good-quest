@@ -11,6 +11,7 @@
     <title>GoodQuest — Temukan game favoritmu</title>
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="styles.css" />
+    <script src="supabase-config.js"></script>
     <script src="app.js" defer></script>
   </head>
   <body>
@@ -58,14 +59,13 @@
             />
             <kbd>/</kbd>
           </label>
-          <button
-            class="profile-button"
-            type="button"
-            aria-label="Profil pemain demo"
-          >
+          <button class="profile-button" id="auth-trigger" type="button">
             <span class="avatar">Q</span
-            ><span class="profile-name">quester</span
+            ><span class="profile-name">Masuk / Daftar</span
             ><span class="profile-caret">⌄</span>
+          </button>
+          <button class="auth-logout hidden" id="logout-button" type="button">
+            Keluar
           </button>
         </div>
       </header>
@@ -235,8 +235,8 @@
           <span>good<span class="brand-light">quest</span></span>
         </a>
         <p>
-          Prototipe toko game fiktif. Tidak ada pembelian, akun, atau unduhan
-          game sungguhan.
+          Prototipe toko game fiktif. Akun dan pustaka tersimpan melalui
+          Supabase; checkout hanya simulasi, tanpa pembayaran atau unduhan.
         </p>
         <span
           >Dibuat untuk kecintaan pada game
@@ -263,6 +263,58 @@
         </button>
         <div class="detail-art" id="detail-art"></div>
         <div class="detail-copy" id="detail-copy"></div>
+      </section>
+    </div>
+    <div class="modal-backdrop hidden" id="auth-modal" role="presentation">
+      <section
+        class="auth-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="auth-title"
+        tabindex="-1"
+      >
+        <button
+          class="modal-close"
+          type="button"
+          data-close-auth
+          aria-label="Tutup formulir akun"
+        >
+          ×
+        </button>
+        <p class="eyebrow eyebrow-muted">AKUN GOODQUEST</p>
+        <h2 id="auth-title">Selamat datang kembali.</h2>
+        <div class="auth-mode-tabs" role="group" aria-label="Jenis autentikasi">
+          <button class="auth-mode is-active" type="button" data-auth-mode="login">
+            Masuk
+          </button>
+          <button class="auth-mode" type="button" data-auth-mode="signup">
+            Buat akun
+          </button>
+        </div>
+        <form id="auth-form">
+          <label for="auth-email">Email</label>
+          <input
+            id="auth-email"
+            name="email"
+            type="email"
+            autocomplete="email"
+            required
+          />
+          <label for="auth-password">Kata sandi</label>
+          <input
+            id="auth-password"
+            name="password"
+            type="password"
+            autocomplete="current-password"
+            minlength="6"
+            required
+          />
+          <button class="button button-primary" id="auth-submit" type="submit">
+            Masuk
+          </button>
+        </form>
+        <p class="auth-feedback" id="auth-feedback" role="status" aria-live="polite"></p>
+        <p class="auth-config-note" id="auth-config-note"></p>
       </section>
     </div>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>

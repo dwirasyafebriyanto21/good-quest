@@ -148,9 +148,7 @@ const games = [
 
 const storageKeys = {
   cart: "goodquest-cart-v1",
-  library: "goodquest-library-v1",
 };
-const demoLibrary = ["apex-legends", "deadzone-diner"];
 const genres = [
   "All games",
   "Action",
@@ -175,7 +173,10 @@ const state = {
   query: "",
   sort: "featured",
   cart: readSavedList(storageKeys.cart, []),
-  library: readSavedList(storageKeys.library, demoLibrary),
+  library: [],
+  user: null,
+  authMode: "login",
+  authBusy: false,
   selectedGameId: null,
   receipt: null,
 };
@@ -184,8 +185,70 @@ const gameGrid = document.querySelector("#game-grid");
 const cartCount = document.querySelector("#cart-count");
 const modal = document.querySelector("#game-modal");
 const dialog = document.querySelector(".game-dialog");
+const authModal = document.querySelector("#auth-modal");
+const authDialog = document.querySelector(".auth-dialog");
 const toast = document.querySelector("#toast");
+const authConfig = window.GOODQUEST_SUPABASE_CONFIG || {};
+let supabaseClient = null;
+let supabaseSdkPromise = null;
+let authConfigurationError = "";
 let toastTimer;
+
+if (!authConfig.url || !authConfig.anonKey) {
+  authConfigurationError =
+    "Supabase belum dikonfigurasi. Lihat README untuk menyiapkan variabel deployment.";
+}
+
+async function ensureSupabaseClient() {
+  if (supabaseClient) return supabaseClient;
+  if (!authConfig.url || !authConfig.anonKey)
+    throw new Error(authConfigurationError);
+
+  const projectUrl = new URL(authConfig.url);
+  if (
+    projectUrl.protocol !== "https:" &&
+    projectUrl.hostname !== "localhost" &&
+    projectUrl.hostname !== "127.0.0.1"
+  ) {
+    throw new Error("Konfigurasi Supabase harus menggunakan HTTPS.");
+  }
+
+  if (!window.supabase?.createClient) {
+    if (!supabaseSdkPromise) {
+      supabaseSdkPromise = new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2";
+        script.async = true;
+        script.onload = resolve;
+        script.onerror = () =>
+          reject(
+            new Error(
+              "Pustaka Supabase tidak dapat dimuat. Periksa koneksi atau CDN.",
+            ),
+          );
+        document.head.append(script);
+      }).catch((error) => {
+        supabaseSdkPromise = null;
+        throw error;
+      });
+    }
+    await supabaseSdkPromise;
+  }
+  if (!window.supabase?.createClient)
+    throw new Error("Pustaka Supabase tidak dapat dimuat.");
+
+  try {
+    supabaseClient = window.supabase.createClient(
+      projectUrl.toString(),
+      authConfig.anonKey,
+    );
+    authConfigurationError = "";
+    return supabaseClient;
+  } catch (error) {
+    console.error("Could not initialize Supabase.", error);
+    throw new Error("Konfigurasi Supabase tidak valid. Periksa URL dan anon key.");
+  }
+}
 
 function readSavedList(key, fallback) {
   try {
@@ -315,7 +378,9 @@ function renderGames() {
 function renderLibrary() {
   const ownedGames = state.library.map(getGame).filter(Boolean);
   document.querySelector("#library-summary").innerHTML =
-    `<span><strong>${ownedGames.length}</strong> game di koleksimu</span><span>·</span><span>Siap dimainkan kapan saja</span>`;
+    state.user
+      ? `<span><strong>${ownedGames.length}</strong> game di koleksimu</span><span>·</span><span>Data tersimpan di akun Supabase</span>`
+      : "<span>Masuk untuk melihat pustaka yang tersimpan di akunmu.</span>";
   document.querySelector("#library-grid").innerHTML = ownedGames
     .map(
       (game) => `
@@ -333,6 +398,24 @@ function renderLibrary() {
   document
     .querySelector("#library-empty")
     .classList.toggle("hidden", ownedGames.length > 0);
+  const emptyTitle = document.querySelector("#library-empty h3");
+  const emptyDescription = document.querySelector("#library-empty p");
+  const emptyButton = document.querySelector("#library-empty button");
+  if (!state.user) {
+    emptyTitle.textContent = "Pustakamu menunggu setelah masuk.";
+    emptyDescription.textContent =
+      "Masuk atau buat akun untuk menyimpan koleksi lintas perangkat.";
+    emptyButton.textContent = "Masuk / Daftar";
+    emptyButton.dataset.openAuth = "";
+    delete emptyButton.dataset.view;
+  } else {
+    emptyTitle.textContent = "Game favoritmu berikutnya sudah menanti.";
+    emptyDescription.textContent =
+      "Jelajahi koleksi dan tambahkan game ke pustakamu.";
+    emptyButton.textContent = "Jelajahi game";
+    delete emptyButton.dataset.openAuth;
+    emptyButton.dataset.view = "store";
+  }
   document
     .querySelector("#library-grid")
     .classList.toggle("hidden", ownedGames.length === 0);
@@ -490,15 +573,240 @@ document.addEventListener(
   true,
 );
 
-function checkout() {
+function renderAuthControls() {
+  const trigger = document.querySelector("#auth-trigger");
+  const logoutButton = document.querySelector("#logout-button");
+  const name = trigger.querySelector(".profile-name");
+  const avatar = trigger.querySelector(".avatar");
+  if (state.user) {
+    const email = state.user.email || "Pemain GoodQuest";
+    name.textContent = email;
+    avatar.textContent = email.charAt(0).toUpperCase();
+    trigger.setAttribute("aria-label", `Akun ${email}`);
+    logoutButton.classList.remove("hidden");
+  } else {
+    name.textContent = "Masuk / Daftar";
+    avatar.textContent = "Q";
+    trigger.setAttribute("aria-label", "Masuk atau daftar akun GoodQuest");
+    logoutButton.classList.add("hidden");
+  }
+}
+
+function setAuthMode(mode) {
+  state.authMode = mode === "signup" ? "signup" : "login";
+  const isSignup = state.authMode === "signup";
+  document.querySelector("#auth-title").textContent = isSignup
+    ? "Buat akun GoodQuest."
+    : "Selamat datang kembali.";
+  document.querySelector("#auth-submit").textContent = isSignup
+    ? "Buat akun"
+    : "Masuk";
+  document.querySelector("#auth-password").autocomplete = isSignup
+    ? "new-password"
+    : "current-password";
+  document.querySelectorAll("[data-auth-mode]").forEach((button) => {
+    button.classList.toggle(
+      "is-active",
+      button.dataset.authMode === state.authMode,
+    );
+  });
+  document.querySelector("#auth-submit").disabled =
+    !supabaseClient || state.authBusy;
+  document.querySelector("#auth-config-note").textContent =
+    authConfigurationError;
+  document.querySelector("#auth-feedback").textContent = "";
+  document.querySelector("#auth-feedback").classList.remove("is-error");
+}
+
+function openAuthModal(mode = state.authMode) {
+  setAuthMode(mode);
+  authModal.classList.remove("hidden");
+  document.body.style.overflow = "hidden";
+  authDialog.focus();
+}
+
+function closeAuthModal() {
+  authModal.classList.add("hidden");
+  document.body.style.overflow = "";
+}
+
+function setAuthFeedback(message, isError = false) {
+  const feedback = document.querySelector("#auth-feedback");
+  feedback.textContent = message;
+  feedback.classList.toggle("is-error", isError);
+}
+
+async function refreshLibrary() {
+  if (!supabaseClient || !state.user) return;
+  const userId = state.user.id;
+  try {
+    const { data, error } = await supabaseClient
+      .from("user_library")
+      .select("game_id")
+      .eq("user_id", userId);
+    if (error) throw error;
+    if (state.user?.id !== userId) return;
+    state.library = [
+      ...new Set(
+        data
+          .map((row) => row.game_id)
+          .filter((id) => games.some((game) => game.id === id)),
+      ),
+    ];
+    render();
+  } catch (error) {
+    if (state.user?.id !== userId) return;
+    state.library = [];
+    render();
+    console.error("Could not load the user's library.", error);
+    showToast("Pustaka tidak dapat dimuat. Coba lagi setelah koneksi pulih.");
+  }
+}
+
+async function applyAuthSession(session) {
+  const previousUserId = state.user?.id;
+  state.user = session?.user || null;
+  renderAuthControls();
+  if (!state.user) {
+    state.library = [];
+    render();
+    return;
+  }
+  if (state.user.id !== previousUserId) await refreshLibrary();
+  else render();
+}
+
+async function initializeAuth() {
+  renderAuthControls();
+  setAuthMode("login");
+  if (!authConfig.url || !authConfig.anonKey) return;
+  authConfigurationError = "Memuat layanan akun...";
+  setAuthMode(state.authMode);
+  try {
+    const client = await ensureSupabaseClient();
+    setAuthMode(state.authMode);
+    client.auth.onAuthStateChange((_event, session) => {
+      window.setTimeout(() => {
+        applyAuthSession(session);
+      }, 0);
+    });
+    const { data, error } = await client.auth.getSession();
+    if (error) throw error;
+    await applyAuthSession(data.session);
+  } catch (error) {
+    authConfigurationError =
+      error.message || "Supabase tidak dapat dihubungi.";
+    setAuthMode(state.authMode);
+    console.error("Could not restore the Supabase session.", error);
+    showToast("Sesi akun tidak dapat dipulihkan. Coba masuk kembali.");
+  }
+}
+
+async function handleAuthSubmit(event) {
+  event.preventDefault();
+  if (!supabaseClient) {
+    setAuthFeedback(authConfigurationError, true);
+    return;
+  }
+  const form = event.currentTarget;
+  const submitButton = document.querySelector("#auth-submit");
+  const formData = new FormData(form);
+  const authMode = state.authMode;
+  const credentials = {
+    email: String(formData.get("email")).trim(),
+    password: String(formData.get("password")),
+  };
+  state.authBusy = true;
+  submitButton.disabled = true;
+  setAuthFeedback(
+    authMode === "signup" ? "Membuat akun..." : "Memeriksa akun...",
+  );
+  try {
+    const result =
+      authMode === "signup"
+        ? await supabaseClient.auth.signUp(credentials)
+        : await supabaseClient.auth.signInWithPassword(credentials);
+    if (result.error) throw result.error;
+    if (authMode === "signup" && !result.data.session) {
+      setAuthFeedback(
+        "Akun dibuat. Periksa email untuk konfirmasi sebelum masuk.",
+      );
+      return;
+    }
+    await applyAuthSession(result.data.session);
+    closeAuthModal();
+    form.reset();
+    showToast(
+      authMode === "signup"
+        ? "Akun berhasil dibuat."
+        : "Berhasil masuk ke GoodQuest.",
+    );
+  } catch (error) {
+    console.error("Supabase authentication failed.", error);
+    setAuthFeedback(
+      error.message || "Autentikasi gagal. Silakan coba kembali.",
+      true,
+    );
+  } finally {
+    state.authBusy = false;
+    submitButton.disabled = !supabaseClient;
+  }
+}
+
+async function handleLogout() {
+  if (!supabaseClient) return;
+  try {
+    const { error } = await supabaseClient.auth.signOut();
+    if (error) throw error;
+    showToast("Kamu sudah keluar dari GoodQuest.");
+  } catch (error) {
+    console.error("Could not sign out.", error);
+    showToast("Tidak dapat keluar. Silakan coba kembali.");
+  }
+}
+
+async function checkout() {
   const items = state.cart.map(getGame).filter(Boolean);
   if (!items.length) return;
+  if (!state.user) {
+    openAuthModal("login");
+    setAuthFeedback("Masuk untuk menyimpan item demo ke pustakamu.");
+    return;
+  }
+  if (!supabaseClient) {
+    openAuthModal("login");
+    setAuthFeedback(authConfigurationError, true);
+    return;
+  }
+  const checkoutButton = document.querySelector("[data-checkout]");
+  const ownerId = state.user.id;
+  checkoutButton.disabled = true;
+  try {
+    const { error } = await supabaseClient.from("user_library").upsert(
+      items.map((game) => ({
+        user_id: ownerId,
+        game_id: game.id,
+      })),
+      { onConflict: "user_id,game_id", ignoreDuplicates: true },
+    );
+    if (error) throw error;
+  } catch (error) {
+    console.error("Could not save demo ownership.", error);
+    showToast(
+      "Pustaka demo tidak dapat disimpan. Keranjangmu tetap tersimpan.",
+    );
+    checkoutButton.disabled = false;
+    return;
+  }
+  if (state.user?.id !== ownerId) {
+    showToast("Sesi akun berubah. Masuk kembali untuk memeriksa pustaka.");
+    return;
+  }
   state.library = [
     ...new Set([...state.library, ...items.map((game) => game.id)]),
   ];
-  state.cart = [];
   state.receipt = { count: items.length };
-  saveList(storageKeys.library, state.library);
+  state.cart = [];
   saveList(storageKeys.cart, state.cart);
   render();
 }
@@ -507,6 +815,30 @@ document.addEventListener("click", (event) => {
   const target = event.target instanceof Element ? event.target : null;
   if (!target) return;
 
+  if (target.closest("#auth-trigger")) {
+    if (state.user) switchView("library");
+    else openAuthModal("login");
+    return;
+  }
+  if (target.closest("#logout-button")) {
+    handleLogout();
+    return;
+  }
+  if (target.closest("[data-auth-mode]")) {
+    setAuthMode(target.closest("[data-auth-mode]").dataset.authMode);
+    return;
+  }
+  if (
+    target.closest("[data-close-auth]") ||
+    target === authModal
+  ) {
+    closeAuthModal();
+    return;
+  }
+  if (target.closest("[data-open-auth]")) {
+    openAuthModal("login");
+    return;
+  }
   const addButton = target.closest("[data-add]");
   if (addButton) {
     event.stopPropagation();
@@ -607,4 +939,9 @@ document.querySelector("#sort-select").addEventListener("change", (event) => {
   renderGames();
 });
 
+document
+  .querySelector("#auth-form")
+  .addEventListener("submit", handleAuthSubmit);
+
 render();
+initializeAuth();
